@@ -573,6 +573,8 @@
         let worldMapTestCircle = null;
         let worldMapCellLayers = [];
         let worldMapPoiLayers = [];
+        let worldMapMissionLayers = [];
+        let worldMapEventLayers = [];
 
         function getCurrentMapCoordinates() {
             const latInput = document.getElementById('lat');
@@ -804,12 +806,147 @@
                     `Type: ${poi.type || '-'}`,
                     `Role: ${poi.poi_role || poi.type || '-'}`,
                     `Radius: ${poi.radius || '-'} m`,
-                    `Faction: ${poi.faction_slug || '-'}`
+                    `Faction: ${poi.faction_slug || '-'}`,
+                    `<button type="button" class="poi-map-action" data-poi-id="${poi.id}">Interact</button>`
+                ].join('<br>');
+
+                marker.bindPopup(popupHtml);
+                bindPoiPopupAction(marker, poi.id);
+
+                worldMapPoiLayers.push(marker);
+            });
+        }
+
+        function bindPoiPopupAction(marker, poiId) {
+            marker.on('popupopen', function (e) {
+                const popupEl = e.popup.getElement();
+                if (!popupEl) return;
+
+                const btn = popupEl.querySelector('.poi-map-action');
+                if (!btn) return;
+
+                btn.onclick = function () {
+                    if (typeof interactWithPoi === 'function') {
+                        interactWithPoi(poiId);
+                    }
+                };
+            });
+        }
+
+        function clearWorldMapMissions() {
+            if (!Array.isArray(worldMapMissionLayers) || !worldMap) return;
+            worldMapMissionLayers.forEach(layer => {
+                try {
+                    worldMap.removeLayer(layer);
+                } catch (e) {}
+            });
+            worldMapMissionLayers = [];
+        }
+
+        function clearWorldMapEvents() {
+            if (!Array.isArray(worldMapEventLayers) || !worldMap) return;
+            worldMapEventLayers.forEach(layer => {
+                try {
+                    worldMap.removeLayer(layer);
+                } catch (e) {}
+            });
+            worldMapEventLayers = [];
+        }
+
+        function getMissionColor(mission) {
+            const status = mission.status || 'unknown';
+            const assignment = mission.assignment_status || null;
+
+            if (status === 'completed') return '#22c55e';   // verde
+            if (assignment === 'assigned') return '#3b82f6'; // azul
+            if (status === 'active') return '#f59e0b';       // naranja
+            return '#9ca3af'; // gris
+        }
+
+        function getWorldEventColor(event) {
+            const type = event.event_type || '';
+
+            if (type === 'rogue_signal') return '#a855f7';
+            if (type === 'black_site') return '#111827';
+            if (type === 'supply_window') return '#22c55e';
+            if (type === 'hostile_operation') return '#ef4444';
+
+            return '#eab308';
+        }
+
+        function renderWorldMapMissions(missions, pois) {
+            if (!worldMap || !Array.isArray(missions) || !Array.isArray(pois)) return;
+
+            clearWorldMapMissions();
+
+            missions.forEach(mission => {
+                const poi = pois.find(p => p.id === mission.poi_id);
+                if (!poi) return;
+
+                const lat = Number(poi.lat);
+                const lng = Number(poi.lng);
+                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+                const color = getMissionColor(mission);
+
+                const marker = L.circleMarker([lat, lng], {
+                    radius: 10,
+                    color: '#000',
+                    weight: 2,
+                    fillColor: color,
+                    fillOpacity: 0.9
+                }).addTo(worldMap);
+
+                const popupHtml = [
+                    `<strong>Mission: ${mission.title}</strong>`,
+                    `Type: ${mission.type}`,
+                    `Status: ${mission.status}`,
+                    `Assignment: ${mission.assignment_status || 'none'}`,
+                    `XP: ${mission.reward_xp}`,
+                    `Points: ${mission.reward_points}`
                 ].join('<br>');
 
                 marker.bindPopup(popupHtml);
 
-                worldMapPoiLayers.push(marker);
+                worldMapMissionLayers.push(marker);
+            });
+        }
+
+        function renderWorldMapEvents(events, cells) {
+            if (!worldMap || !Array.isArray(events) || !Array.isArray(cells)) return;
+
+            clearWorldMapEvents();
+
+            events.forEach(event => {
+                const linkedCell = cells.find(c => c.cell_id === event.cell_id);
+                if (!linkedCell) return;
+
+                const lat = Number(linkedCell.center_lat);
+                const lng = Number(linkedCell.center_lng);
+
+                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+                const color = getWorldEventColor(event);
+
+                const marker = L.circleMarker([lat, lng], {
+                    radius: 12,
+                    color: '#000',
+                    weight: 2,
+                    fillColor: color,
+                    fillOpacity: 0.95
+                }).addTo(worldMap);
+
+                const popupHtml = [
+                    `<strong>${event.title || 'World Event'}</strong>`,
+                    `Type: ${event.event_type || '-'}`,
+                    `Cell: ${event.cell_id || '-'}`,
+                    `Status: ${event.status || '-'}`,
+                    `Expires: ${event.expires_at || '-'}`
+                ].join('<br>');
+
+                marker.bindPopup(popupHtml);
+
+                worldMapEventLayers.push(marker);
             });
         }
 
@@ -1204,6 +1341,14 @@
                 if (Array.isArray(data.pois_in_range)) {
                     console.log('Rendering POIs on map', data.pois_in_range.length);
                     renderWorldMapPois(data.pois_in_range);
+                }
+                if (Array.isArray(data.missions) && Array.isArray(data.pois_in_range)) {
+                    console.log('Rendering missions on map', data.missions.length);
+                    renderWorldMapMissions(data.missions, data.pois_in_range);
+                }
+                if (Array.isArray(data.world_events) && Array.isArray(data.nearby_cells)) {
+                    console.log('Rendering world events on map', data.world_events.length);
+                    renderWorldMapEvents(data.world_events, data.nearby_cells);
                 }
             }
 

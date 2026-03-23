@@ -897,18 +897,58 @@
                     fillOpacity: 0.9
                 }).addTo(worldMap);
 
+                let actionsHtml = '';
+                if (mission.assignment_status === null || mission.assignment_status === undefined) {
+                    actionsHtml = `<button type="button" class="mission-map-assign" data-mission-id="${mission.id}">Assign</button>`;
+                } else if (mission.assignment_status === 'assigned') {
+                    actionsHtml = `<button type="button" class="mission-map-complete" data-mission-id="${mission.id}" data-assignment-id="${mission.assignment_id || ''}">Complete</button>`;
+                }
+
                 const popupHtml = [
                     `<strong>Mission: ${mission.title}</strong>`,
                     `Type: ${mission.type}`,
                     `Status: ${mission.status}`,
                     `Assignment: ${mission.assignment_status || 'none'}`,
                     `XP: ${mission.reward_xp}`,
-                    `Points: ${mission.reward_points}`
+                    `Points: ${mission.reward_points}`,
+                    actionsHtml
                 ].join('<br>');
 
                 marker.bindPopup(popupHtml);
+                bindMissionPopupActions(marker, mission);
 
                 worldMapMissionLayers.push(marker);
+            });
+        }
+
+        function bindMissionPopupActions(marker, mission) {
+            marker.on('popupopen', function (e) {
+                const popupEl = e.popup.getElement();
+                if (!popupEl) return;
+
+                const assignBtn = popupEl.querySelector('.mission-map-assign');
+                if (assignBtn) {
+                    assignBtn.onclick = function () {
+                        if (typeof assignMission === 'function') {
+                            assignMission(mission.id);
+                        } else if (typeof assignMissionToAgent === 'function') {
+                            assignMissionToAgent(mission.id);
+                        }
+                    };
+                }
+
+                const completeBtn = popupEl.querySelector('.mission-map-complete');
+                if (completeBtn) {
+                    completeBtn.onclick = function () {
+                        if (typeof completeMission === 'function') {
+                            if (mission.assignment_id) completeMission(mission.assignment_id);
+                            else completeMission(mission.id);
+                        } else if (typeof completeAssignedMission === 'function') {
+                            if (mission.assignment_id) completeAssignedMission(mission.assignment_id);
+                            else completeAssignedMission(mission.id);
+                        }
+                    };
+                }
             });
         }
 

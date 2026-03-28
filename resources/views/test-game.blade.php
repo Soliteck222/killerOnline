@@ -537,6 +537,16 @@
 
     <div class="results-section">
         <h2>World Map</h2>
+        <div id="world_map_legend" style="margin:8px 0 10px 0; font-size:13px;">
+            <strong>Legend:</strong>
+            Player = blue marker |
+            POI = small colored marker |
+            Mission = larger colored marker |
+            POI radius = soft colored circle |
+            Controlled = blue/green/red cell |
+            Contested = orange cell |
+            Unknown = gray cell
+        </div>
         <div id="world_map" style="width: 100%; min-height: 500px; height: 500px; margin-top: 10px; background: #222;"></div>
     </div>
 
@@ -570,11 +580,13 @@
         let worldMap = null;
         let worldMapInitialized = false;
         let worldMapPlayerMarker = null;
-        let worldMapTestCircle = null;
         let worldMapCellLayers = [];
         let worldMapPoiLayers = [];
+        let worldMapPoiRadiusLayers = [];
         let worldMapMissionLayers = [];
         let worldMapEventLayers = [];
+        let worldMapAutoFittedOnce = false;
+        let worldMapNavigationTriggered = false;
 
         function getCurrentMapCoordinates() {
             const latInput = document.getElementById('lat');
@@ -646,18 +658,6 @@
             } else {
                 worldMapPlayerMarker.setLatLng([lat, lng]);
             }
-
-            // Test circle to confirm rendering
-            if (!worldMapTestCircle) {
-                worldMapTestCircle = L.circle([lat, lng], {
-                    radius: 30,
-                    color: 'red',
-                    fillColor: '#f03',
-                    fillOpacity: 0.4
-                }).addTo(worldMap);
-            } else {
-                worldMapTestCircle.setLatLng([lat, lng]);
-            }
         }
 
         function clearWorldMapCells() {
@@ -682,6 +682,16 @@
                 } catch (e) {}
             });
             worldMapPoiLayers = [];
+        }
+
+        function clearWorldMapPoiRadii() {
+            if (!Array.isArray(worldMapPoiRadiusLayers) || !worldMap) return;
+            worldMapPoiRadiusLayers.forEach(layer => {
+                try {
+                    worldMap.removeLayer(layer);
+                } catch (e) {}
+            });
+            worldMapPoiRadiusLayers = [];
         }
 
         function getCellStyle(cell) {
@@ -758,12 +768,97 @@
                     `Faction: ${cell.controlling_faction_name || 'Neutral'}`,
                     `Control: ${cell.control_value || 0}%`,
                     `Status: ${cell.territory_status || 'unknown'}`,
-                    `Visibility: ${cell.visibility_state || 'unknown'}`
+                    `Visibility: ${cell.visibility_state || 'unknown'}`,
+                    'Click to move here'
                 ].join('<br>');
 
                 rect.bindPopup(label);
+                rect.on('click', function () {
+                    moveToMapCell(cell);
+                });
 
                 worldMapCellLayers.push(rect);
+            });
+        }
+
+        function moveToMapCell(cell) {
+            const latInput = document.getElementById('lat');
+            const lngInput = document.getElementById('lng');
+
+            if (!latInput || !lngInput) return;
+            if (typeof cell.center_lat !== 'number' || typeof cell.center_lng !== 'number') return;
+
+            latInput.value = Number(cell.center_lat).toFixed(6);
+            lngInput.value = Number(cell.center_lng).toFixed(6);
+
+            if (typeof scanWorld === 'function') {
+                worldMapNavigationTriggered = true;
+                scanWorld();
+            }
+        }
+
+        function collectWorldMapBounds(data) {
+            const boundsPoints = [];
+
+            if (Array.isArray(data.nearby_cells)) {
+                data.nearby_cells.forEach(cell => {
+                    const lat = Number(cell.center_lat);
+                    const lng = Number(cell.center_lng);
+                    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                        boundsPoints.push([lat, lng]);
+                    }
+                });
+            }
+
+            if (Array.isArray(data.pois_in_range)) {
+                data.pois_in_range.forEach(poi => {
+                    const lat = Number(poi.lat);
+                    const lng = Number(poi.lng);
+                    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                        boundsPoints.push([lat, lng]);
+                    }
+                });
+            }
+
+            if (Array.isArray(data.missions) && Array.isArray(data.pois_in_range)) {
+                data.missions.forEach(mission => {
+                    const poi = data.pois_in_range.find(p => p.id === mission.poi_id);
+                    if (!poi) return;
+                    const lat = Number(poi.lat);
+                    const lng = Number(poi.lng);
+                    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                        boundsPoints.push([lat, lng]);
+                    }
+                });
+            }
+
+            if (Array.isArray(data.world_events) && Array.isArray(data.nearby_cells)) {
+                data.world_events.forEach(event => {
+                    const cell = data.nearby_cells.find(c => c.cell_id === event.cell_id);
+                    if (!cell) return;
+                    const lat = Number(cell.center_lat);
+                    const lng = Number(cell.center_lng);
+                    if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                        boundsPoints.push([lat, lng]);
+                    }
+                });
+            }
+
+            return boundsPoints;
+        }
+
+        function autoFitWorldMap(data) {
+            if (!worldMap || typeof L === 'undefined') return;
+
+            const points = collectWorldMapBounds(data);
+            if (!Array.isArray(points) || points.length === 0) return;
+
+            const bounds = L.latLngBounds(points);
+
+            if (!bounds.isValid()) return;
+
+            worldMap.fitBounds(bounds.pad(0.20), {
+                maxZoom: 17
             });
         }
 
@@ -782,6 +877,7 @@
             if (!worldMap || !Array.isArray(pois)) return;
 
             clearWorldMapPois();
+            clearWorldMapPoiRadii();
 
             pois.forEach(poi => {
                 const lat = Number(poi.lat);
@@ -814,6 +910,19 @@
                 bindPoiPopupAction(marker, poi.id);
 
                 worldMapPoiLayers.push(marker);
+
+                const poiRadius = Number(poi.radius || 0);
+                if (Number.isFinite(poiRadius) && poiRadius > 0) {
+                    const radiusCircle = L.circle([lat, lng], {
+                        radius: poiRadius,
+                        color: color,
+                        weight: 1,
+                        fillColor: color,
+                        fillOpacity: 0.08
+                    }).addTo(worldMap);
+
+                    worldMapPoiRadiusLayers.push(radiusCircle);
+                }
             });
         }
 
@@ -1389,6 +1498,12 @@
                 if (Array.isArray(data.world_events) && Array.isArray(data.nearby_cells)) {
                     console.log('Rendering world events on map', data.world_events.length);
                     renderWorldMapEvents(data.world_events, data.nearby_cells);
+                }
+
+                if (!worldMapAutoFittedOnce || worldMapNavigationTriggered) {
+                    autoFitWorldMap(data);
+                    worldMapAutoFittedOnce = true;
+                    worldMapNavigationTriggered = false;
                 }
             }
 
